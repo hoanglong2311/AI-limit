@@ -79,3 +79,41 @@ jobs:
             echo '```'
           } > notes.md
           gh release create "$GITHUB_REF_NAME" "$dmg" "$dmg.sha256" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+
+      - name: Update Homebrew tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not set; skipping Homebrew tap update."
+            exit 0
+          fi
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          DMG="dist/AI-limit-${VERSION}-universal.dmg"
+          SHA="$(awk '{print $1}' "${DMG}.sha256")"
+          if [ -z "$SHA" ]; then
+            echo "Failed to extract SHA-256 from ${DMG}.sha256" >&2
+            exit 1
+          fi
+
+          TAP_DIR="$(mktemp -d)"
+          git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/hoanglong2311/homebrew-tap.git" "$TAP_DIR"
+
+          VERSION="$VERSION" SHA="$SHA" ruby -e '
+            path = ARGV[0]
+            content = File.read(path)
+            content.sub!(/version "[^"]+"/, %Q(version "#{ENV.fetch("VERSION")}")) || abort("version line not found")
+            content.sub!(/sha256 "[^"]+"/, %Q(sha256 "#{ENV.fetch("SHA")}")) || abort("sha256 line not found")
+            File.write(path, content)
+          ' "$TAP_DIR/Casks/ai-limit.rb"
+
+          ruby -c "$TAP_DIR/Casks/ai-limit.rb"
+
+          git -C "$TAP_DIR" config user.name "github-actions[bot]"
+          git -C "$TAP_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$TAP_DIR" add Casks/ai-limit.rb
+          if ! git -C "$TAP_DIR" diff --cached --quiet; then
+            git -C "$TAP_DIR" commit -m "chore: bump ai-limit to v${VERSION}"
+            git -C "$TAP_DIR" push origin main
+          fi
