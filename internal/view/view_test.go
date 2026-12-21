@@ -144,3 +144,31 @@ func TestFooter(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAntigravityTwoBlocksAndToggle(t *testing.T) {
+	rows := []scheduler.State{
+		{ID: "antigravity:gemini-5h", Service: "Antigravity · Gemini 5h"},
+		{ID: "antigravity:gemini-weekly", Service: "Antigravity · Gemini tuần"},
+		{ID: "antigravity:3p-5h", Service: "Antigravity · Claude/GPT 5h"},
+		{ID: "antigravity:3p-weekly", Service: "Antigravity · Claude/GPT tuần"},
+	}
+	b := Group(rows)
+	if len(b) != 2 || b[0].Title != "Antigravity · Gemini" || b[1].Title != "Antigravity · Claude/GPT" ||
+		len(b[0].Lines) != 2 || len(b[1].Lines) != 2 ||
+		b[0].Lines[0].Label != "5h" || b[0].Lines[1].Label != "tuần" {
+		t.Fatalf("blocks=%+v", b)
+	}
+	for _, r := range rows {
+		if k := ServiceKey(r.Service); k != "antigravity" {
+			t.Errorf("%q -> %q want antigravity", r.Service, k)
+		}
+	}
+	if got := FilterEnabled(rows, func(string) bool { return false }); len(got) != 0 {
+		t.Fatalf("expected all filtered, got %d", len(got))
+	}
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	s := scheduler.State{Service: "Antigravity · Gemini 5h", Status: scheduler.StatusError, LastAttempt: now}
+	if got := Note(now, s); got != "lỗi lúc 12:00 · "+AntigravityUsageHint {
+		t.Fatal(got)
+	}
+}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/hoanglong2311/AI-limit/internal/config"
 	"github.com/hoanglong2311/AI-limit/internal/provider"
+	"github.com/hoanglong2311/AI-limit/internal/providers/antigravity"
 	"github.com/hoanglong2311/AI-limit/internal/providers/claude"
 	"github.com/hoanglong2311/AI-limit/internal/providers/codex"
 	"github.com/hoanglong2311/AI-limit/internal/providers/deepseek"
@@ -41,8 +42,11 @@ type app struct {
 	// claudeWait is when Claude may be called again after a manual
 	// refresh was refused by the cooldown; zero when none.
 	claudeWait time.Time
-	grok       *grokbuild.Client
-	grokWait   time.Time
+	grok     *grokbuild.Client
+	grokWait time.Time
+	agy      *antigravity.Client
+	agyWait  time.Time
+	agyBusy  bool
 }
 
 // barColor maps view levels to theme colors.
@@ -101,7 +105,11 @@ func (a *app) block(c *ui.Context, now time.Time, b view.Block) {
 				ui.Text(c, b.Account).FontSize(view.SmallSize).TextColor(t.TextMuted)
 			}
 		})
-		wait := map[string]time.Time{"Claude": a.claudeWait, "Grok": a.grokWait}
+		wait := map[string]time.Time{
+			"Claude":               a.claudeWait,
+			"Grok":                 a.grokWait,
+			"Antigravity · Gemini": a.agyWait,
+		}
 		if w, ok := wait[b.Title]; ok {
 			if n := view.CooldownText(claude.CooldownLeft(w, now)); n != "" {
 				ui.Text(c, n).FontSize(view.SmallSize).TextColor(t.TextMuted).FontFeatures("tnum")
@@ -174,6 +182,26 @@ func (a *app) toggle() {
 		a.win.Center()
 	}
 	a.win.Show()
+	a.refreshAntigravityOnOpen()
+}
+
+func (a *app) refreshAntigravityOnOpen() {
+	if a.agyBusy || a.refreshing || !a.set.enabled(config.Antigravity) {
+		return
+	}
+	if claude.CooldownLeft(a.agy.NextAllowed(), time.Now()) > 0 {
+		return
+	}
+	ps := a.providersFor([]string{config.Antigravity})
+	if len(ps) == 0 {
+		return
+	}
+	a.agyBusy = true
+	go func() {
+		a.sched.RefreshAll(context.Background(), ps)
+		snap := a.sched.Snapshot()
+		a.win.Update(func() { a.rows, a.agyBusy = snap, false })
+	}()
 }
 
 func (a *app) ready() {
@@ -267,10 +295,13 @@ func main() {
 	)
 	gc := &grokbuild.Client{}
 	ps = append(ps, &grokbuild.Provider{Client: gc})
-	a := &app{claude: cl, grok: gc}
+	ac := &antigravity.Client{}
+	ps = append(ps, antigravity.Rows(ac)...)
+	a := &app{claude: cl, grok: gc, agy: ac}
 	a.set.init(cfgPath, cfg, ps)
 	a.sched = scheduler.New(scheduler.Config{
 		Skip:        a.set.skip,
+		ManualOnly:  func(id string) bool { return a.set.ids[id] == config.Antigravity },
 		Interval:    *interval,
 		Timeout:     30 * time.Second,
 		PerProvider: perProvider(ps, *interval),

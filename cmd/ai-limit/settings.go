@@ -18,7 +18,8 @@ import (
 
 // serviceNames are the Settings labels, in config.ServiceKeys order.
 var serviceNames = map[string]string{
-	config.Claude: "Claude", config.Codex: "Codex", config.DeepSeek: "DeepSeek", config.Grok: "Grok",
+	config.Claude: "Claude", config.Codex: "Codex", config.DeepSeek: "DeepSeek",
+	config.Grok: "Grok", config.Antigravity: "Antigravity",
 }
 
 // settings is the Settings screen state. UI fields are touched on the UI
@@ -129,13 +130,19 @@ func (a *app) refreshNow() {
 	if gwait > 0 {
 		a.grokWait = now.Add(gwait)
 	}
+	agwait := claude.CooldownLeft(a.agy.NextAllowed(), now)
+	a.agyWait = time.Time{}
+	if agwait > 0 {
+		a.agyWait = now.Add(agwait)
+	}
 	var ps []provider.Provider
 	for _, p := range a.sched.Providers() {
 		k := a.set.ids[p.ID()]
 		if k != "" && !a.set.enabled(k) {
 			continue
 		}
-		if (k == config.Claude && wait > 0) || (k == config.Grok && gwait > 0) {
+		if (k == config.Claude && wait > 0) || (k == config.Grok && gwait > 0) ||
+			(k == config.Antigravity && (agwait > 0 || a.agyBusy)) {
 			continue
 		}
 		ps = append(ps, p)

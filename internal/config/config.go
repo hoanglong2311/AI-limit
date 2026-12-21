@@ -25,14 +25,15 @@ type Config struct {
 
 // Service keys used in Services.
 const (
-	Claude   = "claude"
-	Codex    = "codex"
-	DeepSeek = "deepseek"
-	Grok     = "grok"
+	Claude      = "claude"
+	Codex       = "codex"
+	DeepSeek    = "deepseek"
+	Grok        = "grok"
+	Antigravity = "antigravity"
 )
 
 // ServiceKeys is the order shown in Settings.
-var ServiceKeys = []string{Claude, Codex, DeepSeek, Grok}
+var ServiceKeys = []string{Claude, Codex, DeepSeek, Grok, Antigravity}
 
 // Enabled reports whether a service is on; every service defaults to on.
 func (c Config) Enabled(key string) bool {

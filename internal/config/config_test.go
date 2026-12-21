@@ -50,7 +50,7 @@ func TestInterval(t *testing.T) {
 
 func TestEnabledDefaultsAndSave(t *testing.T) {
 	c := Defaults()
-	for _, k := range []string{Claude, Codex, DeepSeek, Grok} {
+	for _, k := range []string{Claude, Codex, DeepSeek, Grok, Antigravity} {
 		if !c.Enabled(k) {
 			t.Errorf("%s should default on", k)
 		}
