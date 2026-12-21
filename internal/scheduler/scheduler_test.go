@@ -240,3 +240,29 @@ func TestSkipDisabled(t *testing.T) {
 		t.Fatal("disabled provider fetched")
 	}
 }
+
+func TestManualOnlySkippedInRun(t *testing.T) {
+	var autoCalls, manualCalls atomic.Int32
+	auto := &fake{id: "auto", fn: func(context.Context) (provider.Usage, error) {
+		autoCalls.Add(1)
+		return provider.Usage{}, nil
+	}}
+	manual := &fake{id: "manual", fn: func(context.Context) (provider.Usage, error) {
+		manualCalls.Add(1)
+		return provider.Usage{}, nil
+	}}
+	s := New(Config{
+		Interval:   time.Hour,
+		ManualOnly: func(id string) bool { return id == "manual" },
+	}, []provider.Provider{auto, manual}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	s.Run(ctx)
+	if autoCalls.Load() != 1 || manualCalls.Load() != 0 {
+		t.Fatalf("auto=%d manual=%d", autoCalls.Load(), manualCalls.Load())
+	}
+	s.RefreshAll(context.Background(), []provider.Provider{manual})
+	if manualCalls.Load() != 1 {
+		t.Fatalf("manual after RefreshAll=%d", manualCalls.Load())
+	}
+}
