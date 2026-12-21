@@ -9,20 +9,29 @@ import (
 	"path/filepath"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hoanglong2311/AI-limit/internal/update"
 	"github.com/hoanglong2311/AI-limit/internal/view"
 )
 
-// updater holds the update state; it is read and written on the UI thread
-// (via win.Update), the network work runs in goroutines.
+// updater holds the update state; signals are read and written on the UI
+// thread (via win.Update), the network work runs in goroutines.
 type updater struct {
 	checker update.Checker
-	rel     *update.Release // newer release, nil if none
-	busy    bool
+	rel     *ui.Signal[*update.Release]
+	busy    *ui.Signal[bool]
 	poller  *update.Poller // startup, every 3 hours, and on Làm mới
-	err     string
+	err     *ui.Signal[string]
+}
+
+func newUpdater() updater {
+	return updater{
+		rel:  ui.NewSignal[*update.Release](nil),
+		busy: ui.NewSignal(false),
+		err:  ui.NewSignal(""),
+	}
 }
 
 // checkOnce asks GitHub for a newer release; offline and rate-limit
@@ -35,7 +44,8 @@ func (a *app) checkOnce(ctx context.Context) {
 	case err != nil && !errors.Is(err, update.ErrQuiet):
 		log.Print("update: ", err)
 	case err == nil && newer:
-		a.win.Update(func() { a.upd.rel = &r })
+		rel := r
+		a.win.Update(func() { a.upd.rel.Set(&rel) })
 	}
 }
 
@@ -47,17 +57,22 @@ func downloadDir() string {
 }
 
 func (a *app) startUpdate() {
-	if a.upd.busy || a.upd.rel == nil {
+	rel := a.upd.rel.Peek()
+	if a.upd.busy.Peek() || rel == nil {
 		return
 	}
-	r := *a.upd.rel
-	a.upd.busy, a.upd.err = true, ""
+	r := *rel
+	a.upd.busy.Set(true)
+	a.upd.err.Set("")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		p, err := a.upd.checker.Download(ctx, r, downloadDir())
 		if err != nil {
-			a.win.Update(func() { a.upd.busy, a.upd.err = false, "Cập nhật lỗi: "+err.Error() })
+			a.win.Update(func() {
+				a.upd.busy.Set(false)
+				a.upd.err.Set("Cập nhật lỗi: " + err.Error())
+			})
 			return
 		}
 		if err := selfUpdate(ctx, p, r.Version); err != nil {
@@ -66,7 +81,10 @@ func (a *app) startUpdate() {
 			if exec.Command("/usr/bin/open", p).Run() == nil {
 				msg += " Đã mở file dmg, kéo AI-limit vào Applications để cài."
 			}
-			a.win.Update(func() { a.upd.busy, a.upd.err = false, msg })
+			a.win.Update(func() {
+				a.upd.busy.Set(false)
+				a.upd.err.Set(msg)
+			})
 			return
 		}
 		a.win.Update(a.quitForUpdate)
@@ -75,21 +93,24 @@ func (a *app) startUpdate() {
 
 // updateButton is a compact button in the footer row, left of Thoát, only
 // when a newer release exists.
-func (a *app) updateButton(c *ui.Context) {
-	if a.upd.rel == nil {
-		return
-	}
-	label := view.UpdateLabel(a.upd.rel.Tag)
-	if a.upd.busy {
-		label = "Đang cập nhật…"
-	}
-	ui.Button(c, label).FontSize(view.SmallSize).TextColor(c.Theme().Accent).
-		Disabled(a.upd.busy).OnClick(a.startUpdate)
+func (a *app) updateButton() {
+	ui.Show(func() bool { return a.upd.rel.Get() != nil }, func() {
+		ui.Button(func() string {
+			if a.upd.busy.Get() {
+				return "Đang cập nhật…"
+			}
+			if r := a.upd.rel.Get(); r != nil {
+				return view.UpdateLabel(r.Tag)
+			}
+			return ""
+		}).Style(s.FontSize(view.SmallSize), s.TextColor(s.Palette.Accent)).
+			Disabled(a.upd.busy).OnClick(a.startUpdate)
+	})
 }
 
 // updateError is shown under the footer after a failed update.
-func (a *app) updateError(c *ui.Context) {
-	if a.upd.err != "" {
-		ui.Text(c, a.upd.err).FontSize(view.SmallSize).TextColor(c.Theme().Danger)
-	}
+func (a *app) updateError() {
+	ui.Show(func() bool { return a.upd.err.Get() != "" }, func() {
+		ui.Text(a.upd.err).Style(s.FontSize(view.SmallSize), s.TextColor(s.Palette.Danger))
+	})
 }

@@ -67,7 +67,7 @@ func TestFooterShowsUpdateCurrent(t *testing.T) {
 	}
 	// The popup must render footerText, not a separate string.
 	b, _ := os.ReadFile("main.go")
-	if !regexp.MustCompile(`ui\.Text\(c, footerText\(now, rows\)\)`).Match(b) {
+	if !regexp.MustCompile(`ui\.Text\(func\(\) string \{ return footerText\(`).Match(b) {
 		t.Fatal("footer no longer uses footerText")
 	}
 }

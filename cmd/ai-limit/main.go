@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hoanglong2311/AI-limit/internal/config"
@@ -28,145 +29,266 @@ import (
 	"github.com/hoanglong2311/AI-limit/internal/view"
 )
 
+const (
+	winHeight    = 480
+	cardPadX     = 12
+	cardPadY     = 10
+	cardBarWidth = view.BarWidth - 2*cardPadX
+)
+
+var (
+	glassCard = s.Of(
+		s.Width(s.Fill),
+		s.Padding(cardPadY, cardPadX),
+		s.Radius(10),
+		s.Gap(view.TitleGap),
+		s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.42), s.RGBA(255, 255, 255, 0.08))),
+		s.BorderWidth(0.5),
+		s.BorderColor(s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.14))),
+	)
+	trackBg = s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.14))
+)
+
 type app struct {
 	win      *mygo.Window
 	tray     *mygo.Tray
 	sched    *scheduler.Scheduler
-	rows     []scheduler.State
+	rows     *ui.Signal[[]scheduler.State]
+	now      *ui.Signal[time.Time]
 	quitting bool
 	upd      updater
 	set      settings
 	claude   *claude.Client
 	// refreshing is true while a manual refresh runs (button disabled).
-	refreshing bool
+	refreshing *ui.Signal[bool]
 	// claudeWait is when Claude may be called again after a manual
 	// refresh was refused by the cooldown; zero when none.
-	claudeWait time.Time
-	grok     *grokbuild.Client
-	grokWait time.Time
-	agy      *antigravity.Client
-	agyWait  time.Time
-	agyBusy  bool
+	claudeWait *ui.Signal[time.Time]
+	grok       *grokbuild.Client
+	grokWait   *ui.Signal[time.Time]
+	agy        *antigravity.Client
+	agyWait    *ui.Signal[time.Time]
+	agyBusy    bool
+}
+
+func newApp(cl *claude.Client, gc *grokbuild.Client, ac *antigravity.Client) *app {
+	return &app{
+		rows:       ui.NewSignalFunc([]scheduler.State(nil), func(_, _ []scheduler.State) bool { return false }),
+		now:        ui.NewSignal(time.Now()),
+		refreshing: ui.NewSignal(false),
+		claudeWait: ui.NewSignal(time.Time{}),
+		grokWait:   ui.NewSignal(time.Time{}),
+		agyWait:    ui.NewSignal(time.Time{}),
+		claude:     cl,
+		grok:       gc,
+		agy:        ac,
+		upd:        newUpdater(),
+	}
 }
 
 // barColor maps view levels to theme colors.
-func barColor(t *ui.Theme, l view.Level) ui.Color {
+func barColor(l view.Level) s.Color {
 	switch l {
 	case view.Red:
-		return ui.Hex(view.RedHex)
+		return s.Hex(view.RedHex)
 	case view.Yellow:
-		return ui.Hex(view.YellowHex)
+		return s.Hex(view.YellowHex)
 	}
-	return ui.Hex(view.GreenHex)
+	return s.Hex(view.GreenHex)
 }
 
-func (a *app) line(c *ui.Context, now time.Time, l view.Line) {
-	t := c.Theme()
-	s := l.State
-	ui.Column(c.Key(s.ID)).Gap(2).Children(func() {
-		ui.Row(c).Gap(view.ColGap).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, l.Label).FontSize(view.BodySize).Width(view.LabelWidth).TextColor(t.TextMuted)
-			switch {
-			case !s.Fresh():
-				lbl := ui.Text(c, s.Label()).FontSize(view.BodySize).Grow(1)
-				if s.Status == scheduler.StatusError {
-					lbl.TextColor(t.Danger)
-				} else {
-					lbl.TextColor(t.TextMuted)
-				}
-			case s.Usage.Kind == provider.KindBalance:
-				ui.Spacer(c)
-				ui.Text(c, view.Money(s.Usage.Balance, s.Usage.Currency)).FontSize(view.BodySize).
-					FontWeight(600).FontFeatures("tnum")
-			default:
-				p := min(max(s.Usage.UsedPercent, 0), 100)
-				ui.Box(c).Width(view.BarWidth).Height(view.BarHeight).Radius(view.BarRadius).
-					Background(t.TextMuted.Alpha(0.2)).Children(func() {
-					ui.Box(c).Width(float32(p / 100 * view.BarWidth)).Height(view.BarHeight).
-						Radius(view.BarRadius).Background(barColor(t, view.LevelFor(p)))
-				})
-				ui.Text(c, view.Percent(s.Usage.UsedPercent)).FontSize(view.BodySize).
-					Width(view.PctWidth).TextAlign(ui.End).FontFeatures("tnum")
-			}
-		})
-		if n := view.Note(now, s); n != "" {
-			ui.Text(c, n).FontSize(view.SmallSize).TextColor(t.TextMuted).
-				FontFeatures("tnum").Padding(0, 0, 0, view.SubIndent)
+func (a *app) enabledRows() []scheduler.State {
+	// Read switch signals so toggling in Settings updates the view reactively.
+	for _, k := range config.ServiceKeys {
+		_ = a.set.on[k].Get()
+	}
+	return view.FilterEnabled(a.rows.Get(), a.set.enabled)
+}
+
+func (a *app) findBlock(title string) (view.Block, bool) {
+	for _, b := range view.Group(a.enabledRows()) {
+		if b.Title == title {
+			return b, true
 		}
+	}
+	return view.Block{}, false
+}
+
+func (a *app) findLine(title, id string) (view.Line, bool) {
+	b, ok := a.findBlock(title)
+	if !ok {
+		return view.Line{}, false
+	}
+	for _, l := range b.Lines {
+		if l.State.ID == id {
+			return l, true
+		}
+	}
+	return view.Line{}, false
+}
+
+func (a *app) lineView(blockTitle, lineID string) {
+	line := func() view.Line {
+		l, _ := a.findLine(blockTitle, lineID)
+		return l
+	}
+	ui.Column().Style(s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Gap(view.ColGap), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return line().Label }).Style(
+				s.FontSize(view.BodySize), s.Width(view.LabelWidth), s.TextColor(s.Palette.TextMuted),
+			)
+			ui.Show(func() bool { return !line().State.Fresh() }, func() {
+				ui.Text(func() string { return line().State.Label() }).Style(
+					s.FontSize(view.BodySize), s.Grow(1),
+					s.Dynamic(func() s.Attr {
+						if line().State.Status == scheduler.StatusError {
+							return s.TextColor(s.Palette.Danger)
+						}
+						return s.TextColor(s.Palette.TextMuted)
+					}),
+				)
+			}, func() {
+				ui.Show(func() bool { return line().State.Usage.Kind == provider.KindBalance }, func() {
+					ui.Spacer()
+					ui.Text(func() string {
+						u := line().State.Usage
+						return view.Money(u.Balance, u.Currency)
+					}).Style(s.FontSize(view.BodySize), s.FontWeight(s.Semibold), s.FontFeatures("tnum"))
+				}, func() {
+					ui.Box().Style(
+						s.Width(cardBarWidth), s.Height(view.BarHeight),
+						s.Radius(view.BarRadius), s.Background(trackBg),
+					).Children(func() {
+						ui.Box().Style(
+							s.Height(view.BarHeight), s.Radius(view.BarRadius),
+							s.Dynamic(func() s.Attr {
+								p := min(max(line().State.Usage.UsedPercent, 0), 100)
+								return s.Of(
+									s.Width(float32(p/100*cardBarWidth)),
+									s.Background(barColor(view.LevelFor(p))),
+								)
+							}),
+						)
+					})
+					ui.Text(func() string { return view.Percent(line().State.Usage.UsedPercent) }).Style(
+						s.FontSize(view.BodySize), s.Width(view.PctWidth),
+						s.TextAlign(s.End), s.FontFeatures("tnum"),
+					)
+				})
+			})
+		})
+		note := func() string { return view.Note(a.now.Get(), line().State) }
+		ui.Show(func() bool { return note() != "" }, func() {
+			ui.Text(note).Style(
+				s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted),
+				s.FontFeatures("tnum"), s.Padding(0, 0, 0, view.SubIndent),
+			)
+		})
 	})
 }
 
-func (a *app) block(c *ui.Context, now time.Time, b view.Block) {
-	t := c.Theme()
-	ui.Column(c.Key(b.Title)).Gap(view.TitleGap).Children(func() {
-		ui.Row(c).Gap(view.ColGap).Children(func() {
-			ui.Text(c, b.Title).FontSize(view.TitleSize).FontWeight(600).Grow(1)
-			if b.Account != "" {
-				ui.Text(c, b.Account).FontSize(view.SmallSize).TextColor(t.TextMuted)
-			}
-		})
-		wait := map[string]time.Time{
-			"Claude":               a.claudeWait,
-			"Grok":                 a.grokWait,
-			"Antigravity · Gemini": a.agyWait,
-		}
-		if w, ok := wait[b.Title]; ok {
-			if n := view.CooldownText(claude.CooldownLeft(w, now)); n != "" {
-				ui.Text(c, n).FontSize(view.SmallSize).TextColor(t.TextMuted).FontFeatures("tnum")
-			}
-		}
-		if b.Setup != "" {
-			ui.Text(c, b.Setup).FontSize(view.SmallSize).TextColor(t.TextMuted)
-			ui.Row(c).Children(func() {
-				ui.Button(c, "Mở Cài đặt").FontSize(view.SmallSize).OnClick(a.openSettings)
+func (a *app) cooldownFor(title string) string {
+	now := a.now.Get()
+	switch title {
+	case "Claude":
+		return view.CooldownText(claude.CooldownLeft(a.claudeWait.Get(), now))
+	case "Grok":
+		return view.CooldownText(claude.CooldownLeft(a.grokWait.Get(), now))
+	case "Antigravity · Gemini":
+		return view.CooldownText(claude.CooldownLeft(a.agyWait.Get(), now))
+	}
+	return ""
+}
+
+func (a *app) blockView(title string) {
+	blk := func() view.Block {
+		b, _ := a.findBlock(title)
+		return b
+	}
+	ui.Column().Style(glassCard).Children(func() {
+		ui.Row().Style(s.Gap(view.ColGap), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.FontSize(view.TitleSize), s.FontWeight(s.Semibold), s.Grow(1))
+			ui.Show(func() bool { return blk().Account != "" }, func() {
+				ui.Text(func() string { return blk().Account }).Style(
+					s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted),
+				)
 			})
+		})
+		cd := func() string { return a.cooldownFor(title) }
+		ui.Show(func() bool { return cd() != "" }, func() {
+			ui.Text(cd).Style(s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"))
+		})
+		ui.Show(func() bool { return blk().Setup != "" }, func() {
+			ui.Text(func() string { return blk().Setup }).Style(
+				s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted),
+			)
+			ui.Row().Children(func() {
+				ui.Button("Mở Cài đặt").Style(s.FontSize(view.SmallSize)).OnClick(a.openSettings)
+			})
+		}, func() {
+			ui.Column().Style(s.Gap(view.RowGap)).Children(func() {
+				ui.For(
+					func() []view.Line { return blk().Lines },
+					func(l view.Line) string { return l.State.ID },
+					func(l view.Line) { a.lineView(title, l.State.ID) },
+				)
+			})
+		})
+	})
+}
+
+func (a *app) view() {
+	c := ui.Current()
+	vibrant := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Background(s.Palette.Background)
+	}))
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.set.open.Peek() {
+			a.set.open.Set(false)
 			return
 		}
-		ui.Column(c).Gap(view.RowGap).Children(func() {
-			for _, l := range b.Lines {
-				a.line(c, now, l)
-			}
-		})
-	})
-}
-
-func (a *app) view(c *ui.Context) {
-	if c.Shortcut(0, ui.KeyEscape) {
 		a.win.Hide()
-	}
-	c.OnShortcut(ui.Cmd, ui.KeyQ, mygo.App.Quit)
-	if a.set.open {
-		a.settingsView(c)
-		return
-	}
-	now := time.Now()
-	t := c.Theme()
-	rows := view.FilterEnabled(a.rows, a.set.enabled)
-	ui.Column(c).Fill().Padding(view.Pad).Gap(view.FooterGap).Children(func() {
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Gap(view.BlockGap).Children(func() {
-				for _, b := range view.Group(rows) {
-					a.block(c, now, b)
-				}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyQ, mygo.App.Quit)
+
+	ui.Show(a.set.open, func() {
+		a.settingsView()
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(view.Pad), s.Gap(view.FooterGap)).Children(func() {
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+					ui.For(
+						func() []view.Block { return view.Group(a.enabledRows()) },
+						func(b view.Block) string { return b.Title },
+						func(b view.Block) { a.blockView(b.Title) },
+					)
+				})
 			})
+			ui.Divider()
+			ui.Row().Style(s.Gap(view.ColGap), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string { return footerText(a.now.Get(), a.enabledRows()) }).Style(
+					s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted),
+					s.FontFeatures("tnum"), s.Grow(1),
+				)
+				ui.Button(func() string {
+					if a.refreshing.Get() {
+						return "Đang làm mới…"
+					}
+					return "Làm mới"
+				}).Style(s.FontSize(view.SmallSize)).Disabled(a.refreshing).OnClick(a.refreshNow)
+			})
+			ui.Row().Style(s.Gap(view.ColGap), s.Align(s.Center)).Children(func() {
+				ui.Spacer()
+				a.updateButton()
+				ui.Button("Cài đặt").OnClick(a.openSettings)
+				ui.Button("Thoát").OnClick(mygo.App.Quit)
+			})
+			a.updateError()
 		})
-		ui.Divider(c)
-		ui.Row(c).Gap(view.ColGap).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, footerText(now, rows)).FontSize(view.SmallSize).
-				TextColor(t.TextMuted).FontFeatures("tnum").Grow(1)
-			label := "Làm mới"
-			if a.refreshing {
-				label = "Đang làm mới…"
-			}
-			ui.Button(c, label).FontSize(view.SmallSize).Disabled(a.refreshing).OnClick(a.refreshNow)
-		})
-		ui.Row(c).Gap(view.ColGap).AlignItems(ui.Center).Children(func() {
-			ui.Spacer(c)
-			a.updateButton(c)
-			ui.Button(c, "Cài đặt").OnClick(a.openSettings)
-			ui.Button(c, "Thoát").OnClick(mygo.App.Quit)
-		})
-		a.updateError(c)
 	})
 }
 
@@ -181,12 +303,13 @@ func (a *app) toggle() {
 	} else {
 		a.win.Center()
 	}
+	a.win.Update(func() { a.now.Set(time.Now()) })
 	a.win.Show()
 	a.refreshAntigravityOnOpen()
 }
 
 func (a *app) refreshAntigravityOnOpen() {
-	if a.agyBusy || a.refreshing || !a.set.enabled(config.Antigravity) {
+	if a.agyBusy || a.refreshing.Peek() || !a.set.enabled(config.Antigravity) {
 		return
 	}
 	if claude.CooldownLeft(a.agy.NextAllowed(), time.Now()) > 0 {
@@ -200,7 +323,11 @@ func (a *app) refreshAntigravityOnOpen() {
 	go func() {
 		a.sched.RefreshAll(context.Background(), ps)
 		snap := a.sched.Snapshot()
-		a.win.Update(func() { a.rows, a.agyBusy = snap, false })
+		a.win.Update(func() {
+			a.now.Set(time.Now())
+			a.rows.Set(snap)
+			a.agyBusy = false
+		})
 	}()
 }
 
@@ -211,7 +338,10 @@ func (a *app) ready() {
 		log.Fatal("tray: ", err)
 	}
 	a.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: "AI Limit", Width: view.WinWidth, Height: 440, Hidden: true, Frameless: true,
+		Title: "AI Limit", Width: view.WinWidth, Height: winHeight, Hidden: true, Frameless: true,
+		Transparent: true, Vibrancy: mygo.VibrancyGlass,
+		VibrancyTint: "light-dark(rgba(255, 255, 255, 0.22), rgba(24, 24, 30, 0.32))",
+		CornerRadius: 16,
 		DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, AlwaysOnTop: true, SkipTaskbar: true,
 		Content: ui.View(a.view),
@@ -224,7 +354,7 @@ func (a *app) ready() {
 		}
 	})
 	a.tray.OnClick(a.toggle)
-	a.rows = a.sched.Snapshot()
+	a.rows.Set(a.sched.Snapshot())
 	markLaunched()
 	ctx, cancel := context.WithCancel(context.Background())
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { cancel(); a.tray.Destroy() })
@@ -297,7 +427,7 @@ func main() {
 	ps = append(ps, &grokbuild.Provider{Client: gc})
 	ac := &antigravity.Client{}
 	ps = append(ps, antigravity.Rows(ac)...)
-	a := &app{claude: cl, grok: gc, agy: ac}
+	a := newApp(cl, gc, ac)
 	a.set.init(cfgPath, cfg, ps)
 	a.sched = scheduler.New(scheduler.Config{
 		Skip:        a.set.skip,
@@ -310,7 +440,10 @@ func main() {
 			return
 		}
 		snap := a.sched.Snapshot()
-		a.win.Update(func() { a.rows = snap })
+		a.win.Update(func() {
+			a.now.Set(time.Now())
+			a.rows.Set(snap)
+		})
 	})
 	mygo.App.SetName("AI Limit")
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)

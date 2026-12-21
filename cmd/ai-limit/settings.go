@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hoanglong2311/AI-limit/internal/config"
@@ -22,55 +23,59 @@ var serviceNames = map[string]string{
 	config.Grok: "Grok", config.Antigravity: "Antigravity",
 }
 
-// settings is the Settings screen state. UI fields are touched on the UI
-// thread only; mu guards cfg, which scheduler goroutines read via skip.
+// settings is the Settings screen state. Signals are read and written on the
+// UI thread only; mu guards cfg, which scheduler goroutines read via skip.
 type settings struct {
-	open bool
+	open *ui.Signal[bool]
 	path string
-	on   map[string]*bool // switch values
-	key  string           // DeepSeek key being typed; cleared after save
-	msg  string           // result of save/check (never contains the key)
-	ok   bool
-	busy bool
+	on   map[string]*ui.Signal[bool]
+	key  *ui.Signal[string]
+	msg  *ui.Signal[string]
+	ok   *ui.Signal[bool]
+	busy *ui.Signal[bool]
 	ids  map[string]string // provider ID -> service key
 
 	mu  sync.Mutex
 	cfg config.Config
 }
 
-func (s *settings) init(path string, cfg config.Config, ps []provider.Provider) {
-	s.path, s.cfg = path, cfg
-	s.on = map[string]*bool{}
+func (st *settings) init(path string, cfg config.Config, ps []provider.Provider) {
+	st.path, st.cfg = path, cfg
+	st.open = ui.NewSignal(false)
+	st.key = ui.NewSignal("")
+	st.msg = ui.NewSignal("")
+	st.ok = ui.NewSignal(false)
+	st.busy = ui.NewSignal(false)
+	st.on = map[string]*ui.Signal[bool]{}
 	for _, k := range config.ServiceKeys {
-		v := cfg.Enabled(k)
-		s.on[k] = &v
+		st.on[k] = ui.NewSignal(cfg.Enabled(k))
 	}
-	s.ids = map[string]string{}
+	st.ids = map[string]string{}
 	for _, p := range ps {
-		s.ids[p.ID()] = view.ServiceKey(p.Service())
+		st.ids[p.ID()] = view.ServiceKey(p.Service())
 	}
 }
 
-func (s *settings) enabled(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.cfg.Enabled(key)
+func (st *settings) enabled(key string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.cfg.Enabled(key)
 }
 
 // skip is the scheduler hook: disabled services are not fetched.
-func (s *settings) skip(id string) bool {
-	k := s.ids[id]
-	return k != "" && !s.enabled(k)
+func (st *settings) skip(id string) bool {
+	k := st.ids[id]
+	return k != "" && !st.enabled(k)
 }
 
-// sync persists switches that changed this frame; returns the services
-// turned on so they can be fetched right away.
-func (s *settings) sync() (turnedOn []string) {
-	s.mu.Lock()
-	cfg := s.cfg
+// sync persists switches that changed; returns the services turned on so
+// they can be fetched right away.
+func (st *settings) sync() (turnedOn []string) {
+	st.mu.Lock()
+	cfg := st.cfg
 	changed := false
 	for _, k := range config.ServiceKeys {
-		if v := *s.on[k]; v != cfg.Enabled(k) {
+		if v := st.on[k].Get(); v != cfg.Enabled(k) {
 			cfg = cfg.SetEnabled(k, v)
 			changed = true
 			if v {
@@ -78,10 +83,10 @@ func (s *settings) sync() (turnedOn []string) {
 			}
 		}
 	}
-	s.cfg = cfg
-	s.mu.Unlock()
-	if changed && s.path != "" {
-		if err := config.Save(s.path, cfg); err != nil {
+	st.cfg = cfg
+	st.mu.Unlock()
+	if changed && st.path != "" {
+		if err := config.Save(st.path, cfg); err != nil {
 			log.Print("config: ", err)
 		}
 	}
@@ -89,8 +94,8 @@ func (s *settings) sync() (turnedOn []string) {
 }
 
 func (a *app) openSettings() {
-	a.set.open = true
-	a.set.msg = ""
+	a.set.msg.Set("")
+	a.set.open.Set(true)
 }
 
 // providersFor returns the scheduler providers of the given service keys.
@@ -113,27 +118,31 @@ func (a *app) refreshIn(ps []provider.Provider) {
 	go a.sched.RefreshAll(context.Background(), ps)
 }
 
-// refreshNow refreshes every enabled service at once. Claude keeps its
-// 5-minute minimum: inside it, Claude is skipped and shows how long to wait.
+// refreshNow refreshes every enabled service at once. Claude, Grok and
+// Antigravity keep their 5-minute minimum cooldown.
 func (a *app) refreshNow() {
-	if a.refreshing {
+	if a.refreshing.Peek() {
 		return
 	}
 	now := time.Now()
+	a.now.Set(now)
 	wait := claude.CooldownLeft(a.claude.NextAllowed(), now)
-	a.claudeWait = time.Time{}
 	if wait > 0 {
-		a.claudeWait = now.Add(wait)
+		a.claudeWait.Set(now.Add(wait))
+	} else {
+		a.claudeWait.Set(time.Time{})
 	}
 	gwait := claude.CooldownLeft(a.grok.NextAllowed(), now)
-	a.grokWait = time.Time{}
 	if gwait > 0 {
-		a.grokWait = now.Add(gwait)
+		a.grokWait.Set(now.Add(gwait))
+	} else {
+		a.grokWait.Set(time.Time{})
 	}
 	agwait := claude.CooldownLeft(a.agy.NextAllowed(), now)
-	a.agyWait = time.Time{}
 	if agwait > 0 {
-		a.agyWait = now.Add(agwait)
+		a.agyWait.Set(now.Add(agwait))
+	} else {
+		a.agyWait.Set(time.Time{})
 	}
 	var ps []provider.Provider
 	for _, p := range a.sched.Providers() {
@@ -147,95 +156,109 @@ func (a *app) refreshNow() {
 		}
 		ps = append(ps, p)
 	}
-	a.refreshing = true
+	a.refreshing.Set(true)
 	if a.upd.poller != nil {
 		a.upd.poller.Trigger()
 	}
 	go func() {
 		a.sched.RefreshAll(context.Background(), ps)
 		snap := a.sched.Snapshot()
-		a.win.Update(func() { a.rows, a.refreshing = snap, false })
+		a.win.Update(func() {
+			a.now.Set(time.Now())
+			a.rows.Set(snap)
+			a.refreshing.Set(false)
+		})
 	}()
 }
 
 func (a *app) saveKey() {
-	err := deepseek.SaveKey(a.set.key)
-	a.set.key = ""
+	err := deepseek.SaveKey(a.set.key.Peek())
+	a.set.key.Set("")
 	if err != nil {
-		// err never contains the key (OSStatus code or "key trống").
-		a.set.msg, a.set.ok = "Không lưu được key: "+err.Error(), false
+		a.set.msg.Set("Không lưu được key: " + err.Error())
+		a.set.ok.Set(false)
 		return
 	}
-	a.set.msg, a.set.ok = "Đã lưu key vào Keychain", true
+	a.set.msg.Set("Đã lưu key vào Keychain")
+	a.set.ok.Set(true)
 	a.refreshIn(a.providersFor([]string{config.DeepSeek}))
 }
 
 // checkKey calls the balance API with the typed key, or the saved one when
 // the field is empty, and shows only valid/invalid.
 func (a *app) checkKey() {
-	if a.set.busy {
+	if a.set.busy.Peek() {
 		return
 	}
-	typed := strings.TrimSpace(a.set.key)
+	typed := strings.TrimSpace(a.set.key.Peek())
 	p := &deepseek.Provider{Label: "check"}
 	if typed != "" {
 		p.Key = func(context.Context) (string, error) { return typed, nil }
 	}
-	a.set.busy, a.set.msg = true, "Đang kiểm tra…"
+	a.set.busy.Set(true)
+	a.set.msg.Set("Đang kiểm tra…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_, err := p.Fetch(ctx)
 		a.win.Update(func() {
-			a.set.busy = false
-			a.set.msg, a.set.ok = deepseek.CheckText(err), err == nil
+			a.set.busy.Set(false)
+			a.set.msg.Set(deepseek.CheckText(err))
+			a.set.ok.Set(err == nil)
 		})
 	}()
 }
 
-func (a *app) settingsView(c *ui.Context) {
-	t := c.Theme()
-	if c.Shortcut(0, ui.KeyEscape) {
-		a.set.open = false
-	}
-	ui.Column(c).Fill().Padding(view.Pad).Gap(view.BlockGap).Children(func() {
-		ui.Text(c, "Cài đặt").FontSize(view.TitleSize).FontWeight(600)
-		ui.Column(c).Gap(view.RowGap).Children(func() {
-			ui.Text(c, "Dịch vụ hiển thị").FontSize(view.SmallSize).TextColor(t.TextMuted)
-			for _, k := range config.ServiceKeys {
-				ui.Row(c.Key(k)).Gap(view.ColGap).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, serviceNames[k]).FontSize(view.BodySize).Grow(1)
-					ui.Switch(c, a.set.on[k])
-				})
-			}
-		})
+func (a *app) settingsView() {
+	ui.Effect(func() {
 		if on := a.set.sync(); len(on) > 0 {
 			a.refreshIn(a.providersFor(on))
 		}
-		ui.Divider(c)
-		ui.Column(c).Gap(view.RowGap).Children(func() {
-			ui.Text(c, "API key DeepSeek").FontSize(view.BodySize)
-			ui.TextInput(c, &a.set.key).Password().Placeholder("sk-…").FontSize(view.BodySize)
-			ui.Row(c).Gap(view.ColGap).AlignItems(ui.Center).Children(func() {
-				ui.Button(c, "Lưu vào Keychain").FontSize(view.SmallSize).
-					Disabled(strings.TrimSpace(a.set.key) == "").OnClick(a.saveKey)
-				ui.Button(c, "Kiểm tra").FontSize(view.SmallSize).Disabled(a.set.busy).OnClick(a.checkKey)
-			})
-			if a.set.msg != "" {
-				m := ui.Text(c, a.set.msg).FontSize(view.SmallSize)
-				if a.set.ok {
-					m.TextColor(ui.Hex(view.GreenHex))
-				} else if !a.set.busy {
-					m.TextColor(t.Danger)
-				}
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(view.Pad), s.Gap(view.BlockGap)).Children(func() {
+		ui.Text("Cài đặt").Style(s.FontSize(view.TitleSize), s.FontWeight(s.Semibold))
+		ui.Column().Style(glassCard, s.Gap(view.RowGap)).Children(func() {
+			ui.Text("Dịch vụ hiển thị").Style(s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted))
+			for _, k := range config.ServiceKeys {
+				name := serviceNames[k]
+				ui.Row().Style(s.Gap(view.ColGap), s.Align(s.Center)).Children(func() {
+					ui.Text(name).Style(s.FontSize(view.BodySize), s.Grow(1))
+					ui.Switch(a.set.on[k], "").Label(name)
+				})
 			}
-			ui.Text(c, "Key chỉ lưu trong macOS Keychain (mục ai-limit.deepseek).").
-				FontSize(view.SmallSize).TextColor(t.TextMuted)
 		})
-		ui.Spacer(c)
-		ui.Row(c).Children(func() {
-			ui.Spacer(c)
-			ui.Button(c, "Xong").OnClick(func() { a.set.open = false })
+		ui.Column().Style(glassCard, s.Gap(view.RowGap)).Children(func() {
+			ui.Text("API key DeepSeek").Style(s.FontSize(view.BodySize))
+			ui.TextInput(a.set.key).Password(true).Placeholder("sk-…").Style(s.FontSize(view.BodySize))
+			ui.Row().Style(s.Gap(view.ColGap), s.Align(s.Center)).Children(func() {
+				ui.Button("Lưu vào Keychain").Style(s.FontSize(view.SmallSize)).
+					Disabled(func() bool { return strings.TrimSpace(a.set.key.Get()) == "" }).
+					OnClick(a.saveKey)
+				ui.Button("Kiểm tra").Style(s.FontSize(view.SmallSize)).
+					Disabled(a.set.busy).OnClick(a.checkKey)
+			})
+			ui.Show(func() bool { return a.set.msg.Get() != "" }, func() {
+				ui.Text(a.set.msg).Style(
+					s.FontSize(view.SmallSize),
+					s.Dynamic(func() s.Attr {
+						if a.set.ok.Get() {
+							return s.TextColor(s.Hex(view.GreenHex))
+						}
+						if !a.set.busy.Get() {
+							return s.TextColor(s.Palette.Danger)
+						}
+						return s.TextColor(s.Palette.TextMuted)
+					}),
+				)
+			})
+			ui.Text("Key chỉ lưu trong macOS Keychain (mục ai-limit.deepseek).").Style(
+				s.FontSize(view.SmallSize), s.TextColor(s.Palette.TextMuted),
+			)
+		})
+		ui.Spacer()
+		ui.Row().Children(func() {
+			ui.Spacer()
+			ui.Button("Xong").OnClick(func() { a.set.open.Set(false) })
 		})
 	})
 }
