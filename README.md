@@ -14,6 +14,10 @@ Monitor Claude, Codex, DeepSeek, Grok Build, and Google Antigravity with macOS 2
 
 **English** · [Tiếng Việt](README.vi.md)
 
+<br/>
+
+<img src="docs/screenshot.png" alt="AI Limit macOS menu bar preview" width="340"/>
+
 </div>
 
 ---
