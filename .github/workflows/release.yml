@@ -63,6 +63,14 @@ jobs:
           {
             echo "## $GITHUB_REF_NAME"
             echo
+            if [ -f CHANGELOG.md ]; then
+              awk -v tag="## $GITHUB_REF_NAME" '
+                $0 == tag { in_sec = 1; next }
+                in_sec && /^## / { exit }
+                in_sec { print }
+              ' CHANGELOG.md
+              echo
+            fi
             echo "Cài đặt: mở dmg, kéo \`AI-limit.app\` vào \`Applications\`. App ký ad-hoc: lần đầu vào System Settings > Privacy & Security > Open Anyway."
             echo
             echo "**SHA-256** \`$(basename "$dmg")\`:"
