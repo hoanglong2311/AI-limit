@@ -14,6 +14,10 @@ Hỗ trợ Claude, Codex, DeepSeek, Grok Build và Google Antigravity với giao
 
 [English](README.md) · **Tiếng Việt**
 
+<br/>
+
+<img src="docs/screenshot.png" alt="Giao diện AI Limit trên macOS menu bar" width="340"/>
+
 </div>
 
 ---
