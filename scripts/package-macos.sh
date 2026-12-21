@@ -16,8 +16,9 @@ DMG="dist/AI-limit-$VERSION-universal.dmg"
 PY=${PYTHON:-python3}
 export PATH="$PATH:/usr/sbin:/sbin"
 rm -rf build dist && mkdir -p dist
-# mygo version comes from go.mod.
-go run github.com/egoist/mygo/cmd/mygo build -platform darwin/universal -skip-dmg -skip-notarize
+# mygo version comes from go.mod; pass @version so cmd/mygo deps need not pollute go.sum.
+MYGO_VER=$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
+go run "github.com/egoist/mygo/cmd/mygo@${MYGO_VER}" build -platform darwin/universal -skip-dmg -skip-notarize
 # Ad-hoc sign the whole bundle (seals Info.plist), no developer identity.
 if command -v codesign >/dev/null; then
   codesign --force --deep --sign - "$APP"
