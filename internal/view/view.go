@@ -133,6 +133,9 @@ func Group(states []scheduler.State) []Block {
 // GrokUsageHint tells where to see Grok numbers when the API fails.
 const GrokUsageHint = "xem bằng lệnh /usage trong Grok Build"
 
+// AntigravityUsageHint tells where to see Antigravity numbers when the CLI fails.
+const AntigravityUsageHint = "xem bằng lệnh agy usage"
+
 // lineLabel names a row without a window suffix. "Số dư" is only for
 // balance services (DeepSeek); Grok is a subscription and always "tuần".
 func lineLabel(s scheduler.State) string {
@@ -160,6 +163,8 @@ func ServiceKey(service string) string {
 		return "deepseek"
 	case "Grok":
 		return "grok"
+	case "Antigravity · Gemini", "Antigravity · Claude/GPT":
+		return "antigravity"
 	}
 	return ""
 }
@@ -242,8 +247,11 @@ func Note(now time.Time, s scheduler.State) string {
 	case scheduler.StatusNoKey:
 		return s.Err
 	case scheduler.StatusError:
-		if ServiceKey(s.Service) == "grok" {
+		switch ServiceKey(s.Service) {
+		case "grok":
 			return "lỗi lúc " + Clock(now, s.LastAttempt) + " · " + GrokUsageHint
+		case "antigravity":
+			return "lỗi lúc " + Clock(now, s.LastAttempt) + " · " + AntigravityUsageHint
 		}
 		return "lỗi lúc " + Clock(now, s.LastAttempt)
 	}

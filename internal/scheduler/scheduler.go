@@ -71,6 +71,9 @@ type Config struct {
 	// Skip, when set, reports providers that must not be fetched
 	// (disabled in Settings).
 	Skip func(id string) bool
+	// ManualOnly, when set, reports providers that are only fetched on
+	// demand (popover open / manual refresh), never on a background timer.
+	ManualOnly func(id string) bool
 	// PerProvider overrides Interval by provider ID.
 	PerProvider map[string]time.Duration
 	Now         func() time.Time
@@ -188,6 +191,9 @@ func (s *Scheduler) notify() {
 func (s *Scheduler) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, p := range s.providers {
+		if s.cfg.ManualOnly != nil && s.cfg.ManualOnly(p.ID()) {
+			continue
+		}
 		wg.Add(1)
 		go func(p provider.Provider) {
 			defer wg.Done()
