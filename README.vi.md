@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.svg" alt="AI Limit icon" width="84"/>
+
 # AI Limit
 
 **Ứng dụng menu bar macOS theo dõi hạn mức và số dư các dịch vụ AI tại một chỗ.**
@@ -11,6 +13,7 @@ Hỗ trợ Claude, Codex, DeepSeek, Grok Build và Google Antigravity với giao
 [![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Platform](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](#yêu-cầu)
 [![License](https://img.shields.io/github/license/hoanglong2311/AI-limit)](LICENSE)
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/ai-limit)
 
 [English](README.md) · **Tiếng Việt**
 

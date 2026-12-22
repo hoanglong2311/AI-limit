@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1f2430"/>
+      <stop offset="100%" stop-color="#0f1218"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="128" y1="16" x2="128" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#16a34a"/>
+    </linearGradient>
+    <linearGradient id="yBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#eab308"/>
+    </linearGradient>
+    <linearGradient id="rBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f87171"/>
+      <stop offset="100%" stop-color="#dc2626"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#bg)"/>
+  <rect x="17" y="17" width="222" height="222" rx="51" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2"/>
+  <rect x="24" y="24" width="208" height="104" rx="44" fill="url(#shine)"/>
+  <!-- Three quota bars matching trayIcon() and Green/Yellow/Red usage levels -->
+  <rect x="54" y="138" width="38" height="66" rx="12" fill="url(#gBar)"/>
+  <rect x="109" y="98" width="38" height="106" rx="12" fill="url(#yBar)"/>
+  <rect x="164" y="54" width="38" height="150" rx="12" fill="url(#rBar)"/>
+</svg>
